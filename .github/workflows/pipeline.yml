@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - 4.x
+      - 5.x
+  pull_request:
+    branches:
+      - 5.x
   workflow_dispatch:
 
 jobs:
@@ -17,6 +21,7 @@ jobs:
 
   auto-merge-release:
     needs: [ php-tests ]
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/4.x' }}
     uses: tastyigniter/workflows/.github/workflows/auto-merge-release.yml@main
     secrets:
       ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
