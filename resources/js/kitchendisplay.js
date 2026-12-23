@@ -1,285 +1,296 @@
-/**
- * Kitchen Display System - jQuery Plugin
+/*
+ * Kitchen Display System
+ *
+ * Data attributes:
+ * - data-control="kitchen-display" - enables the widget on an element
+ * - data-view-mode="board|list"
+ * - data-poll-interval="5" - auto-refresh interval in seconds (1-60)
  */
-+function ($) {
+;(function () {
     "use strict";
 
-    if ($.fn === undefined) $.fn = {};
-    if ($.fn.kitchenDisplay === undefined)
-        $.fn.kitchenDisplay = {};
+    class KitchenDisplay {
+        constructor(element, options) {
+            this.el = element
+            this.options = options
+            this.isRefreshing = false
+            this.pollIntervalId = null
 
-    var KitchenDisplay = function (element, options) {
-        this.$el = $(element);
-        this.options = options;
-        this.init();
-    }
+            this.onVisibilityChange = this.onVisibilityChange.bind(this)
+            this.onBeforeUnload = this.onBeforeUnload.bind(this)
 
-    KitchenDisplay.prototype.constructor = KitchenDisplay;
-
-    KitchenDisplay.prototype.init = function () {
-        this.initDropdownHandlers();
-        this.initViewPreference();
-
-        $(document).on('click', '[data-control="refresh-items"]', $.proxy(this.onRefreshButtonClick, this));
-        $(document).on('click', '[data-toggle="full-screen"]', $.proxy(this.onToggleFullscreen, this));
-        $(document).on('click', '[data-control="switch-view"]', $.proxy(this.onSwitchView, this));
-
-        if (localStorage.getItem('kitchenDisplayFullPage') === 'true') {
-            $('body').addClass('kitchen-display-full-page');
+            this.init()
         }
 
-        this.$el.on('click', '[data-control="wait-time"]', $.proxy(this.onWaitTimeClick, this));
-        this.$el.on('click', '[data-control="save-custom-time"]', $.proxy(this.onSaveCustomTimeClick, this));
-        this.$el.on('submit', '.modal form', $.proxy(this.onSaveCustomTimeClick, this));
-        this.$el.on('click', '[data-control="item-status"]', $.proxy(this.onStatusUpdateClick, this));
-        this.$el.on('click', '[data-toggle="card-expand"]', $.proxy(this.onExpandCardClick, this));
+        init() {
+            this.initDropdownHandlers()
+            this.initViewPreference()
 
-        this.isRefreshing = false;
-        this.pollIntervalId = null;
+            ti.on(document, 'click.kitchenDisplay', '[data-control="refresh-items"]', (event, el) => this.onRefreshButtonClick(event, el))
+            ti.on(document, 'click.kitchenDisplay', '[data-toggle="full-screen"]', (event, el) => this.onToggleFullscreen(event, el))
+            ti.on(document, 'click.kitchenDisplay', '[data-control="switch-view"]', (event, el) => this.onSwitchView(event, el))
 
-        var pollSeconds = parseInt(this.$el.data('pollInterval'), 10);
-        if (isNaN(pollSeconds)) {
-            pollSeconds = 5;
+            if (localStorage.getItem('kitchenDisplayFullPage') === 'true') {
+                document.body.classList.add('kitchen-display-full-page')
+            }
+
+            ti.on(this.el, 'click', '[data-control="wait-time"]', (event, el) => this.onWaitTimeClick(event, el))
+            ti.on(this.el, 'click', '[data-control="save-custom-time"]', (event, el) => this.onSaveCustomTimeClick(event, el))
+            ti.on(this.el, 'submit', '.modal form', (event, el) => this.onSaveCustomTimeClick(event, el))
+            ti.on(this.el, 'click', '[data-control="item-status"]', (event, el) => this.onStatusUpdateClick(event, el))
+            ti.on(this.el, 'click', '[data-toggle="card-expand"]', (event, el) => this.onExpandCardClick(event, el))
+
+            let pollSeconds = parseInt(this.options.pollInterval, 10)
+            if (isNaN(pollSeconds)) {
+                pollSeconds = 5
+            }
+            pollSeconds = Math.max(1, Math.min(60, pollSeconds))
+            this.pollMs = pollSeconds * 1000
+
+            document.addEventListener('visibilitychange', this.onVisibilityChange)
+            this.startPolling()
+
+            window.addEventListener('beforeunload', this.onBeforeUnload)
         }
-        pollSeconds = Math.max(1, Math.min(60, pollSeconds));
-        this.pollMs = pollSeconds * 1000;
 
-        var self = this;
-        this._visibilityHandler = function () {
+        dispose() {
+            this.stopPolling()
+            document.removeEventListener('visibilitychange', this.onVisibilityChange)
+            window.removeEventListener('beforeunload', this.onBeforeUnload)
+            ti.off(document, '.kitchenDisplay')
+            ti.off(this.el)
+            ti.widget.forget(this.el, 'kitchenDisplay')
+        }
+
+        onBeforeUnload() {
+            this.dispose()
+        }
+
+        onVisibilityChange() {
             if (document.hidden) {
-                self.stopPolling();
+                this.stopPolling()
             } else {
-                if (!self.isRefreshing) {
-                    self.isRefreshing = true;
-                    self.refreshItemsWithScrollRestore(function () {
-                        self.isRefreshing = false;
-                    });
+                this.refresh()
+                this.startPolling()
+            }
+        }
+
+        refresh(callback) {
+            if (this.isRefreshing) return
+
+            this.isRefreshing = true
+            this.refreshItemsWithScrollRestore(() => {
+                this.isRefreshing = false
+                if (callback) callback()
+            })
+        }
+
+        startPolling() {
+            if (this.pollIntervalId) return
+
+            this.pollIntervalId = setInterval(() => this.refresh(), this.pollMs)
+        }
+
+        stopPolling() {
+            if (this.pollIntervalId) {
+                clearInterval(this.pollIntervalId)
+                this.pollIntervalId = null
+            }
+        }
+
+        initDropdownHandlers() {
+            // Raise z-index when dropdown opens to prevent it from being hidden behind adjacent cards
+            ti.on(this.el, 'show.bs.dropdown', '.dropdown', (event, el) => {
+                const card = el.closest('.order-card')
+                if (!card) return
+                card.classList.add('dropdown-open')
+                card.style.zIndex = '999'
+            })
+
+            // Reset z-index when dropdown closes
+            ti.on(this.el, 'hide.bs.dropdown', '.dropdown', (event, el) => {
+                const card = el.closest('.order-card')
+                if (!card) return
+                card.classList.remove('dropdown-open')
+                card.style.zIndex = ''
+            })
+        }
+
+        onStatusUpdateClick(event, el) {
+            ti.request('onUpdateOrderStatus', {
+                data: {
+                    itemId: ti.utils.data(el, 'item-id'),
+                    statusId: ti.utils.data(el, 'status-id'),
+                },
+            }).catch(() => {})
+        }
+
+        initViewPreference() {
+            const currentView = this.options.viewMode
+            const otherView = currentView == 'board' ? 'list' : 'board'
+            document.querySelectorAll('button[data-view="'+currentView+'"]').forEach((btn) => btn.classList.add('d-none'))
+            document.querySelectorAll('button[data-view="'+otherView+'"]').forEach((btn) => btn.classList.remove('d-none'))
+        }
+
+        onSwitchView(event, el) {
+            ti.request('onViewToggle', {
+                data: {
+                    view: ti.utils.data(el, 'view'),
+                },
+            }).catch(() => {})
+        }
+
+        onToggleFullscreen() {
+            const body = document.body
+            const isFullscreen = body.classList.contains('kitchen-display-fullscreen')
+            const isFullPage = body.classList.contains('kitchen-display-full-page')
+
+            if (!isFullscreen && !isFullPage) {
+                body.classList.add('kitchen-display-full-page')
+                localStorage.setItem('kitchenDisplayFullPage', 'true')
+            } else if (!isFullscreen && isFullPage) {
+                body.classList.add('kitchen-display-fullscreen')
+                if (document.documentElement.requestFullscreen) {
+                    document.documentElement.requestFullscreen()
                 }
-                self.startPolling();
-            }
-        };
-
-        document.addEventListener('visibilitychange', this._visibilityHandler);
-        this.startPolling();
-
-        $(window).on('beforeunload.kitchenDisplay', function () {
-            self.dispose();
-        });
-    }
-
-    KitchenDisplay.prototype.startPolling = function () {
-        if (this.pollIntervalId) return;
-
-        var self = this;
-        this.pollIntervalId = setInterval(function () {
-            if (self.isRefreshing) return;
-
-            self.isRefreshing = true;
-            self.refreshItemsWithScrollRestore(function () {
-                self.isRefreshing = false;
-            });
-        }, this.pollMs);
-    }
-
-    KitchenDisplay.prototype.stopPolling = function () {
-        if (this.pollIntervalId) {
-            clearInterval(this.pollIntervalId);
-            this.pollIntervalId = null;
-        }
-    }
-
-    KitchenDisplay.prototype.dispose = function () {
-        this.stopPolling();
-        document.removeEventListener('visibilitychange', this._visibilityHandler);
-        $(window).off('beforeunload.kitchenDisplay');
-    }
-
-    KitchenDisplay.prototype.initDropdownHandlers = function () {
-        // Raise z-index when dropdown opens to prevent it from being hidden behind adjacent cards
-        this.$el.on('show.bs.dropdown', '.dropdown', function (e) {
-            let $card = $(this).closest('.order-card');
-            $card.addClass('dropdown-open').css('z-index', '999');
-        });
-
-        // Reset z-index when dropdown closes
-        this.$el.on('hide.bs.dropdown', '.dropdown', function (e) {
-            let $card = $(this).closest('.order-card');
-            $card.removeClass('dropdown-open').css('z-index', '');
-        });
-    }
-
-    KitchenDisplay.prototype.onStatusUpdateClick = function (event) {
-        const $el = $(event.currentTarget);
-
-        $.request('onUpdateOrderStatus', {
-            data: {
-                itemId: $el.data('itemId'),
-                statusId: $el.data('statusId')
-            }
-        });
-    }
-
-    KitchenDisplay.prototype.initViewPreference = function () {
-        const currentView = this.$el.data('viewMode');
-        $('button[data-view="' + currentView + '"]').addClass('d-none');
-        $('button[data-view="' + (currentView == 'board' ? 'list' : 'board') + '"]').removeClass('d-none');
-    }
-
-    KitchenDisplay.prototype.onSwitchView = function (event) {
-        const $btn = $(event.currentTarget);
-        $.request('onViewToggle', {
-            data: {
-                view: $btn.data('view')
-            }
-        });
-    }
-
-    KitchenDisplay.prototype.onToggleFullscreen = function () {
-        const $body = $('body');
-        const isFullscreen = $body.hasClass('kitchen-display-fullscreen')
-        const isFullPage = $body.hasClass('kitchen-display-full-page')
-
-        if (!isFullscreen && !isFullPage) {
-            $body.addClass('kitchen-display-full-page');
-            localStorage.setItem('kitchenDisplayFullPage', 'true');
-        } else if (!isFullscreen && isFullPage) {
-            $body.addClass('kitchen-display-fullscreen');
-            if (document.documentElement.requestFullscreen) {
-                document.documentElement.requestFullscreen();
-            }
-        } else if (isFullscreen && isFullPage) {
-            $body.removeClass('kitchen-display-full-page');
-            $body.removeClass('kitchen-display-fullscreen');
-            localStorage.setItem('kitchenDisplayFullPage', 'false');
-            if (document.exitFullscreen) {
-                document.exitFullscreen();
-            }
-        }
-    }
-
-    KitchenDisplay.prototype.onWaitTimeClick = function (event) {
-        let $btn = $(event.currentTarget);
-
-        $.request('onUpdateWaitTime', {
-            data: {
-                itemId: $btn.data('item-id'),
-                minutes: $btn.data('minutes')
-            }
-        });
-    }
-
-    KitchenDisplay.prototype.onSaveCustomTimeClick = function (event) {
-        event.preventDefault();
-
-        const $form = $(event.currentTarget).closest('form'),
-            $modal = $form.closest('.modal'),
-            data = {
-                itemId: $form.find('[name="itemId"]').val(),
-                customTime: $form.find('[name="customTime"]').val()
-            };
-
-        // The refreshed board replaces the dialog, so close it before sending.
-        const send = function () {
-            $.request('onUpdateWaitTime', {data: data});
-        };
-
-        const modal = window.bootstrap ? bootstrap.Modal.getInstance($modal[0]) : null;
-        if (modal && $modal.hasClass('show')) {
-            $modal.one('hidden.bs.modal', send);
-            modal.hide();
-        } else {
-            send();
-        }
-    }
-
-    KitchenDisplay.prototype.onExpandCardClick = function (event) {
-        let $btn = $(event.currentTarget);
-        let $itemsContainer = this.$el.find($btn.data('expand-target'));
-
-        $btn.toggleClass('expanded');
-        $itemsContainer.slideToggle(200);
-    }
-
-    KitchenDisplay.prototype.onRefreshButtonClick = function (event) {
-        if (this.isRefreshing) return;
-
-        let $btn = $(event.currentTarget);
-
-        $btn.prop('disabled', true).addClass('disabled');
-        $btn.find('i').addClass('fa-spin');
-
-        var self = this;
-        this.isRefreshing = true;
-        this.refreshItemsWithScrollRestore(function () {
-            self.isRefreshing = false;
-            $btn.prop('disabled', false).removeClass('disabled');
-            $btn.find('i').removeClass('fa-spin');
-        });
-    }
-
-    KitchenDisplay.prototype.refreshItemsWithScrollRestore = function (callback) {
-        // Store current scroll positions before DOM update
-        let scrollTop = $(window).scrollTop();
-        let $board = this.$el.find('[data-control="kitchen-display-board"]');
-        let scrollLeft = $board.scrollLeft();
-        let $list = this.$el.find('[data-control="kitchen-display-list"]');
-        let listScrollTop = $list.scrollTop();
-        let $container = this.$el;
-        let currentView = $container.find('[data-view-container="board"]').hasClass('d-none') ? 'list' : 'board';
-
-        // Save scroll positions of individual column order lists
-        let columnScrollTops = [];
-        $board.find('.order-list').each(function (i) {
-            columnScrollTops[i] = $(this).scrollTop();
-        });
-
-        try {
-            $.request('onRefreshOrders').done(function () {
-                // Restore scroll positions after content is rendered
-                $(window).scrollTop(scrollTop);
-                if (currentView === 'board') {
-                    $container.find('[data-control="kitchen-display-board"]').scrollLeft(scrollLeft);
-                    $container.find('[data-control="kitchen-display-board"] .order-list').each(function (i) {
-                        if (columnScrollTops[i] !== undefined) $(this).scrollTop(columnScrollTops[i]);
-                    });
-                } else {
-                    $container.find('[data-control="kitchen-display-list"]').scrollTop(listScrollTop);
+            } else if (isFullscreen && isFullPage) {
+                body.classList.remove('kitchen-display-full-page', 'kitchen-display-fullscreen')
+                localStorage.setItem('kitchenDisplayFullPage', 'false')
+                if (document.exitFullscreen) {
+                    document.exitFullscreen()
                 }
-                if (callback) callback();
-            }).fail(function () {
-                if (callback) callback();
-            });
-        } catch (e) {
-            if (callback) callback();
+            }
         }
-    };
 
-    var old = $.fn.kitchenDisplay;
+        onWaitTimeClick(event, el) {
+            ti.request('onUpdateWaitTime', {
+                data: {
+                    itemId: ti.utils.data(el, 'item-id'),
+                    minutes: ti.utils.data(el, 'minutes'),
+                },
+            }).catch(() => {})
+        }
 
-    $.fn.kitchenDisplay = function (option) {
-        var args = Array.prototype.slice.call(arguments, 1),
-            result = undefined;
+        onSaveCustomTimeClick(event, el) {
+            event.preventDefault()
 
-        this.each(function () {
-            var $this = $(this);
-            var data = $this.data('ti.kitchenDisplay');
-            var options = $.extend({}, KitchenDisplay.DEFAULTS, $this.data(), typeof option == 'object' && option);
-            if (!data) $this.data('ti.kitchenDisplay', (data = new KitchenDisplay(this, options)));
-            if (typeof option == 'string') result = data[option].apply(data, args);
-            if (typeof result != 'undefined') return false;
-        });
+            const form = el.closest('form'),
+                modalEl = form ? form.closest('.modal') : null
 
-        return result ? result : this;
+            if (!form)
+                return
+
+            const data = {
+                itemId: form.querySelector('[name="itemId"]')?.value,
+                customTime: form.querySelector('[name="customTime"]')?.value,
+            }
+
+            // The refreshed board replaces the dialog, so close it before sending.
+            const send = () => {
+                ti.request('onUpdateWaitTime', {data}).catch(() => {})
+            }
+
+            const modal = modalEl && window.bootstrap ? bootstrap.Modal.getInstance(modalEl) : null
+            if (modal && modalEl.classList.contains('show')) {
+                modalEl.addEventListener('hidden.bs.modal', send, {once: true})
+                modal.hide()
+            } else {
+                send()
+            }
+        }
+
+        onExpandCardClick(event, el) {
+            const itemsContainer = this.el.querySelector(el.dataset.expandTarget)
+
+            el.classList.toggle('expanded')
+            if (itemsContainer) this.slideToggle(itemsContainer, 200)
+        }
+
+        // Height animation equivalent to jQuery's .slideToggle(duration)
+        slideToggle(target, duration) {
+            if (target._slideAnimation) target._slideAnimation.cancel()
+
+            const opening = getComputedStyle(target).display === 'none'
+            if (opening) ti.utils.show(target)
+
+            const height = target.scrollHeight+'px'
+            const frames = [
+                {height: '0px', paddingTop: '0px', paddingBottom: '0px', overflow: 'hidden'},
+                {height, overflow: 'hidden'},
+            ]
+
+            const animation = target.animate(opening ? frames : frames.slice().reverse(), {duration, easing: 'ease'})
+            target._slideAnimation = animation
+            animation.onfinish = () => {
+                target._slideAnimation = null
+                if (!opening) ti.utils.hide(target)
+            }
+        }
+
+        onRefreshButtonClick(event, btn) {
+            if (this.isRefreshing) return
+
+            const icon = btn.querySelector('i')
+            btn.disabled = true
+            btn.classList.add('disabled')
+            if (icon) icon.classList.add('fa-spin')
+
+            this.refresh(() => {
+                btn.disabled = false
+                btn.classList.remove('disabled')
+                if (icon) icon.classList.remove('fa-spin')
+            })
+        }
+
+        refreshItemsWithScrollRestore(callback) {
+            const container = this.el
+
+            // Store current scroll positions before DOM update
+            const scrollTop = window.scrollY
+            const board = container.querySelector('[data-control="kitchen-display-board"]')
+            const scrollLeft = board ? board.scrollLeft : 0
+            const list = container.querySelector('[data-control="kitchen-display-list"]')
+            const listScrollTop = list ? list.scrollTop : 0
+            const boardContainer = container.querySelector('[data-view-container="board"]')
+            const currentView = (boardContainer && boardContainer.classList.contains('d-none')) ? 'list' : 'board'
+
+            // Save scroll positions of individual column order lists
+            const columnScrollTops = board
+                ? Array.from(board.querySelectorAll('.order-list')).map((el) => el.scrollTop)
+                : []
+
+            try {
+                ti.request('onRefreshOrders').then(() => {
+                    // Restore scroll positions after content is rendered
+                    window.scrollTo(window.scrollX, scrollTop)
+                    if (currentView === 'board') {
+                        const newBoard = container.querySelector('[data-control="kitchen-display-board"]')
+                        if (newBoard) {
+                            newBoard.scrollLeft = scrollLeft
+                            newBoard.querySelectorAll('.order-list').forEach((el, i) => {
+                                if (columnScrollTops[i] !== undefined) el.scrollTop = columnScrollTops[i]
+                            })
+                        }
+                    } else {
+                        const newList = container.querySelector('[data-control="kitchen-display-list"]')
+                        if (newList) newList.scrollTop = listScrollTop
+                    }
+                    if (callback) callback()
+                }, () => {
+                    if (callback) callback()
+                })
+            } catch (e) {
+                if (callback) callback()
+            }
+        }
     }
 
-    $.fn.kitchenDisplay.Constructor = KitchenDisplay;
-
-    $.fn.kitchenDisplay.noConflict = function () {
-        $.fn.kitchenDisplay = old;
-        return this;
+    KitchenDisplay.DEFAULTS = {
+        viewMode: 'board',
+        pollInterval: 5,
     }
 
-    $(document).render(function () {
-        $('[data-control="kitchen-display"]').kitchenDisplay();
+    ti.widget('kitchenDisplay', KitchenDisplay, {
+        selector: '[data-control="kitchen-display"]',
     })
-}(window.jQuery);
+})();
